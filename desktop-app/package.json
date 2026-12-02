@@ -21,6 +21,7 @@
     "productName": "Teleprompter",
     "copyright": "Serenidade Lab",
     "asar": false,
+    "afterSign": "scripts/adhoc-sign.js",
     "files": [
       "main.js",
       "preload.js",
@@ -35,7 +36,7 @@
       "target": [{ "target": "dmg", "arch": ["universal"] }],
       "category": "public.app-category.video",
       "icon": "build/icon.png",
-      "identity": "-",
+      "identity": null,
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "extendInfo": {
