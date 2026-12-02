@@ -1,0 +1,71 @@
+name: Programa para computador
+
+on:
+  push:
+    paths:
+      - 'desktop-app/**'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Instalar dependências
+        run: npm install --no-audit --no-fund
+
+      - name: Baixar modelo de gestos (MediaPipe)
+        shell: bash
+        run: |
+          mkdir -p app/vendor
+          curl -fL --retry 3 -o app/vendor/gesture_recognizer.task \
+            https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task
+
+      - name: Gerar instalador
+        run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-${{ matrix.os }}
+          path: |
+            desktop-app/dist/*.exe
+            desktop-app/dist/*.dmg
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: instaladores
+          merge-multiple: true
+      - name: Publicar na página de Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l instaladores
+          gh release delete computador --yes --cleanup-tag || true
+          gh release create computador instaladores/* \
+            --title "Teleprompter para computador (Windows e Mac)" \
+            --notes "Windows: Teleprompter-Windows-Instalador.exe · Mac: Teleprompter-Mac.dmg. Gerado a partir do commit ${GITHUB_SHA::7}."

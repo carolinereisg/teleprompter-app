@@ -1,0 +1,61 @@
+{
+  "name": "teleprompter-serenidade",
+  "productName": "Teleprompter",
+  "version": "2.0.0",
+  "description": "Teleprompter com gravação de vídeo — Serenidade Lab por @carolinereisg",
+  "author": "Serenidade Lab",
+  "license": "UNLICENSED",
+  "main": "main.js",
+  "scripts": {
+    "postinstall": "node scripts/vendor.js",
+    "start": "electron .",
+    "dist": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "@mediapipe/tasks-vision": "0.10.14",
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.serenidadelab.teleprompter",
+    "productName": "Teleprompter",
+    "copyright": "Serenidade Lab",
+    "asar": false,
+    "files": [
+      "main.js",
+      "preload.js",
+      "app/**/*",
+      "build/icon.png"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "mac": {
+      "target": [{ "target": "dmg", "arch": ["universal"] }],
+      "category": "public.app-category.video",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSCameraUsageDescription": "O Teleprompter usa a câmera para gravar seus vídeos.",
+        "NSMicrophoneUsageDescription": "O Teleprompter usa o microfone para gravar o som dos seus vídeos."
+      }
+    },
+    "dmg": {
+      "artifactName": "Teleprompter-Mac.dmg"
+    },
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "artifactName": "Teleprompter-Windows-Instalador.exe"
+    }
+  }
+}
