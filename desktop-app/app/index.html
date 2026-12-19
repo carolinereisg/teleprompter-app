@@ -178,6 +178,13 @@ main{flex:1;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap
         <input type="file" id="trFile" class="hidden" accept="audio/*,video/*,.wav,.mp3,.m4a,.aac,.ogg,.opus,.flac,.webm,.mp4,.mov,.mkv">
         <select id="trLang" title="Idioma"><option value="portuguese">Português</option><option value="english">Inglês</option><option value="spanish">Espanhol</option><option value="">Detectar sozinho</option></select>
       </div>
+      <div class="field"><span>Tipo de transcrição</span>
+        <div class="chips" id="trModeChips"><button data-v="simple">Transcrição simples</button><button data-v="srt">Transcrição SRT detalhada</button></div>
+        <p class="hint" id="trModeHint" style="margin:6px 0 0"></p>
+      </div>
+      <div class="field"><span>Termos que aparecem no áudio (separe por vírgula)</span>
+        <input type="text" id="trTerms" style="width:100%;border:1px solid var(--line);border-radius:10px;padding:10px;min-height:44px" placeholder="pélvico, plantão, expulsivo, manobra…">
+      </div>
       <div class="field"><span>Qualidade da transcrição</span>
         <div class="chips" id="tqChips"><button data-v="auto">Automática</button><button data-v="base">Rápida</button><button data-v="small">Equilibrada</button><button data-v="turbo">Máxima</button></div>
         <p class="hint" id="tqHint" style="margin:6px 0 0"></p>
@@ -189,6 +196,7 @@ main{flex:1;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap
         <button id="trCopy">Copiar texto</button>
         <button id="trTxt">Salvar .txt</button>
         <button id="trSrt">Salvar legenda .srt</button>
+        <button id="trWords" class="hidden">Salvar tempo das palavras .txt</button>
         <button id="trUse">Usar como roteiro</button>
       </div>
     </section>
@@ -285,21 +293,29 @@ self.onmessage = async e => {
     T.env.allowLocalModels = false;
     T.env.useBrowserCache = true;
     if (d.wasm) T.env.backends.onnx.wasm.wasmPaths = d.wasm;
-    const key = d.model + '|' + d.device;
-    if (!asr || loadedKey !== key){
+    const load = model => T.pipeline('automatic-speech-recognition', model, {
+      device: d.device,
+      dtype: d.device === 'webgpu' ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : 'q8',
+      progress_callback: p => { if (p.status === 'progress' || p.status === 'done') post({type: 'dl', file: p.file, loaded: p.loaded, total: p.total, done: p.status === 'done'}); }
+    });
+    // Modo detalhado: tenta a versão do modelo que marca o tempo de cada palavra
+    let wordMode = !!d.words;
+    const want = wordMode ? d.model + '_timestamped' : d.model;
+    if (!asr || loadedKey !== want + '|' + d.device){
       post({type: 'stage', text: 'Preparando o modelo de fala…'});
-      asr = await T.pipeline('automatic-speech-recognition', d.model, {
-        device: d.device,
-        dtype: d.device === 'webgpu' ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : 'q8',
-        progress_callback: p => { if (p.status === 'progress' || p.status === 'done') post({type: 'dl', file: p.file, loaded: p.loaded, total: p.total, done: p.status === 'done'}); }
-      });
-      loadedKey = key;
-    }
+      try { asr = await load(want); loadedKey = want + '|' + d.device; }
+      catch(err){
+        if (!wordMode) throw err;
+        post({type: 'stage', text: 'Modelo com tempo por palavra indisponível; usando tempos aproximados…'});
+        wordMode = false; asr = await load(d.model); loadedKey = d.model + '|' + d.device;
+      }
+    } else wordMode = wordMode && loadedKey.startsWith(want);
+    post({type: 'wordmode', exact: wordMode});
     const SR = 16000, a = d.audio, blocks = split(a, SR), chunks = [];
     post({type: 'progress', done: 0, total: blocks.length, chunks});
     for (let i = 0; i < blocks.length; i++){
       const [s0, s1] = blocks[i];
-      const opt = {task: 'transcribe', chunk_length_s: 30, stride_length_s: 5, return_timestamps: true};
+      const opt = {task: 'transcribe', chunk_length_s: 30, stride_length_s: 5, return_timestamps: wordMode ? 'word' : true};
       if (d.language) opt.language = d.language;
       const out = await asr(a.subarray(s0, s1), opt);
       const off = s0 / SR, end = s1 / SR;
@@ -328,7 +344,7 @@ const store = {
   set(k, v){ try{ localStorage.setItem('tp.'+k, JSON.stringify(v)); }catch(e){} }
 };
 const S = {};
-const DEF = {font:46,wpm:130,dim:45,col:70,bold:false,colors:true,mirror:true,quality:'1080',dur:0,custom:120,countdown:true,gesture:true,adaptive:true,claude:false,cam:'',mic:'',out:'',monitor:false,monVol:70,beep:true,guides:1,source:'',mode:'video',afmt:'wav',tq:'auto',tlang:'portuguese'};
+const DEF = {font:46,wpm:130,dim:45,col:70,bold:false,colors:true,mirror:true,quality:'1080',dur:0,custom:120,countdown:true,gesture:true,adaptive:true,claude:false,cam:'',mic:'',out:'',monitor:false,monVol:70,beep:true,guides:1,source:'',mode:'video',afmt:'wav',tq:'auto',tlang:'portuguese',trmode:'simple',terms:'pélvico, plantão, expulsivo, manobra, braços, cabeça, Saiba mais, PDF'};
 for (const k in DEF) S[k] = store.get(k, DEF[k]);
 const save = (k, v) => { S[k] = v; store.set(k, v); };
 
@@ -1220,9 +1236,98 @@ const TQ_HINT = {
   turbo: 'A mais precisa (baixa cerca de 1 GB). Fica lenta em computador sem placa de vídeo.'
 };
 const paintTq = () => { $('#tqHint').textContent = TQ_HINT[S.tq] || ''; };
+const TRM_HINT = {
+  simple: 'Texto corrido para ler e copiar, mais uma legenda .srt comum.',
+  srt: 'Legenda .srt com no máximo 4 palavras por trecho, quebrando nas pausas e no fim das frases, mais a lista com o tempo de cada palavra e as [PAUSA] acima de meio segundo.'
+};
+chips('#trModeChips', 'trmode', () => { $('#trModeHint').textContent = TRM_HINT[S.trmode]; });
+$('#trModeHint').textContent = TRM_HINT[S.trmode];
+$('#trTerms').value = S.terms; $('#trTerms').oninput = e => save('terms', e.target.value);
+
+/* termos dela: palavra parecida com um termo da lista vira o termo; se a semelhança for só razoável, ganha [?] */
+const norm = w => w.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+function lev(a, b){
+  const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+  let prev = Array.from({length: n + 1}, (_, j) => j);
+  for (let i = 1; i <= m; i++){ const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+  return prev[n];
+}
+function applyTerms(words){
+  const terms = S.terms.split(',').map(t => t.trim()).filter(Boolean).map(t => ({text: t, parts: t.split(/\s+/), key: norm(t)}));
+  if (!terms.length) return words;
+  const out = [];
+  for (let i = 0; i < words.length; ){
+    let done = false;
+    for (const t of terms){
+      const k = t.parts.length; if (i + k > words.length) continue;
+      const grp = words.slice(i, i + k), key = norm(grp.map(w => w.text).join(''));
+      if (!key || key.length < 3) continue;
+      const r = lev(key, t.key) / Math.max(key.length, t.key.length);
+      const same = grp.map(w => w.text.replace(/[.,!?;:…]+$/, '')).join(' ') === t.text;
+      if (!same && r <= 0.4 && key[0] === t.key[0]){
+        const tail = (grp[k - 1].text.match(/[.,!?;:…]+$/) || [''])[0];
+        out.push({text: t.text + tail + (r > 0.25 ? ' [?]' : ''), t0: grp[0].t0, t1: grp[k - 1].t1});
+        i += k; done = true; break;
+      }
+    }
+    if (!done){ out.push(words[i]); i++; }
+  }
+  return out;
+}
+/* silêncios acima de meio segundo, medidos no próprio áudio */
+function findPauses(a, SR = 16000){
+  const F = 320, n = Math.floor(a.length / F), db = new Float32Array(n);
+  for (let f = 0; f < n; f++){ let e = 0; for (let k = f * F; k < (f + 1) * F; k++) e += a[k] * a[k]; db[f] = 10 * Math.log10(e / F + 1e-12); }
+  const sorted = Array.from(db).sort((x, y) => x - y), speech = sorted[Math.floor(n * 0.9)] || -20;
+  const thr = Math.min(-35, Math.max(-58, speech - 28)), out = [];
+  let st = -1;
+  for (let f = 0; f <= n; f++){
+    const quiet = f < n && db[f] < thr;
+    if (quiet && st < 0) st = f;
+    if (!quiet && st >= 0){ const t0 = st * F / SR, t1 = f * F / SR; if (t1 - t0 >= 0.5) out.push({t0, t1}); st = -1; }
+  }
+  return out;
+}
+/* palavras: do modelo (exatas) ou repartidas dentro de cada trecho (aproximadas) */
+function toWords(chunks, exact){
+  const words = [];
+  for (const c of chunks){
+    const parts = c.text.trim().split(/\s+/).filter(Boolean); if (!parts.length) continue;
+    if (exact && parts.length === 1){ words.push({text: parts[0], t0: c.t0, t1: c.t1}); continue; }
+    const total = parts.reduce((s, w) => s + w.length + 1, 0); let t = c.t0;
+    for (const w of parts){ const dt = (c.t1 - c.t0) * (w.length + 1) / total; words.push({text: w, t0: t, t1: t + dt}); t += dt; }
+  }
+  return words;
+}
+const mmss = t => { const cs = Math.round(t * 100); return `${Math.floor(cs / 6000)}:${pad(Math.floor(cs % 6000 / 100))}.${pad(cs % 100)}`; };
+function detailed(chunks, exact, pauses){
+  const words = applyTerms(toWords(chunks, exact));
+  if (!words.length) return {srt: '', list: '', text: ''};
+  const first = words[0].t0, last = words[words.length - 1].t1;
+  const inner = pauses.filter(p => p.t0 >= first - 0.05 && p.t1 <= last + 0.05);
+  const pauseBetween = (a, b) => inner.find(p => p.t0 < b.t0 + 0.05 && p.t1 > a.t1 - 0.05) || (b.t0 - a.t1 >= 0.5 ? {t0: a.t1, t1: b.t0} : null);
+  const cues = []; let cur = [];
+  words.forEach((w, i) => {
+    cur.push(w);
+    const next = words[i + 1];
+    const endSentence = /[.!?…]["”')]*$/.test(w.text.replace(/\s*\[\?\]$/, ''));
+    const count = cur.reduce((n, x) => n + x.text.replace(/\s*\[\?\]$/, '').split(/\s+/).length, 0);
+    const nextCount = next ? next.text.replace(/\s*\[\?\]$/, '').split(/\s+/).length : 0;
+    if (!next || count + nextCount > 4 || endSentence || pauseBetween(w, next)){ cues.push(cur); cur = []; }
+  });
+  const srt = cues.map((c, i) => `${i + 1}\n${srtTime(c[0].t0)} --> ${srtTime(Math.max(c[c.length - 1].t1, c[0].t0 + 0.3))}\n${c.map(w => w.text).join(' ')}\n`).join('\n');
+  const items = [];
+  words.forEach((w, i) => {
+    items.push(`${mmss(w.t0)} ${w.text}`);
+    const next = words[i + 1], p = next && pauseBetween(w, next);
+    if (p) items.push(`${mmss(p.t0)} [PAUSA ${(p.t1 - p.t0).toFixed(1).replace('.', ',')} s]`);
+  });
+  const list = items.join(' | ');
+  return {srt, list, text: srt + '\nTEMPO DE CADA PALAVRA\n' + list + '\n'};
+}
 chips('#tqChips', 'tq', paintTq); paintTq();
 $('#trLang').value = S.tlang; $('#trLang').onchange = e => save('tlang', e.target.value);
-let trWorker = null, trBusy = false, trChunks = [], trBase = 'transcricao';
+let trWorker = null, trBusy = false, trChunks = [], trBase = 'transcricao', trDetail = null;
 function paintTrLast(){ $('#trLast').classList.toggle('hidden', !lastTake || trBusy); }
 function trState(busy){
   trBusy = busy;
@@ -1283,6 +1388,8 @@ async function transcribe(getBuf, name){
   try { audio = await decodeTo16k(await getBuf()); }
   catch(e){ status('Não consegui ler o áudio desse arquivo. Tente WAV, MP3, M4A ou MP4.'); trState(false); return; }
   const mins = audio.length / 16000 / 60;
+  const pauses = S.trmode === 'srt' ? findPauses(audio) : [];
+  let exactWords = false, det = null;
   const gpu = await hasGPU();
   const q = S.tq === 'auto' ? (gpu ? 'turbo' : 'small') : S.tq;
   const t0 = performance.now(), dl = {};
@@ -1291,6 +1398,7 @@ async function transcribe(getBuf, name){
   trWorker.onmessage = e => {
     const m = e.data;
     if (m.type === 'stage') status(m.text);
+    else if (m.type === 'wordmode') exactWords = m.exact;
     else if (m.type === 'dl'){
       if (m.total) dl[m.file] = {loaded: m.done ? m.total : m.loaded, total: m.total};
       let L = 0, T = 0; for (const k in dl){ L += dl[k].loaded; T += dl[k].total; }
@@ -1300,11 +1408,14 @@ async function transcribe(getBuf, name){
       trChunks = m.chunks;
       const el = (performance.now() - t0) / 1000;
       status(m.done ? `Transcrevendo… ${m.done} de ${m.total} partes (${Math.round(el)} s)` : 'Transcrevendo… (a primeira parte demora mais)');
-      if (m.chunks.length){ $('#trOut').classList.remove('hidden'); $('#trOut').value = chunksToText(m.chunks); }
+      if (m.chunks.length){ $('#trOut').classList.remove('hidden'); $('#trOut').value = S.trmode === 'srt' ? detailed(m.chunks, exactWords, pauses).srt : chunksToText(m.chunks); }
     } else if (m.type === 'done'){
       trChunks = m.chunks; bar(1);
-      $('#trOut').value = chunksToText(trChunks); $('#trOut').classList.remove('hidden'); $('#trActions').classList.remove('hidden');
-      status(`Pronto em ${Math.round((performance.now() - t0) / 1000)} s. Confira nomes e termos técnicos antes de usar.`);
+      if (S.trmode === 'srt'){ det = detailed(trChunks, exactWords, pauses); trDetail = det; $('#trOut').value = det.text; }
+      else { trDetail = null; $('#trOut').value = chunksToText(trChunks.map(c => ({...c, text: applyTerms(toWords([c], false)).map(w => w.text).join(' ')}))); }
+      $('#trOut').classList.remove('hidden'); $('#trActions').classList.remove('hidden');
+      $('#trWords').classList.toggle('hidden', !trDetail);
+      status(`Pronto em ${Math.round((performance.now() - t0) / 1000)} s.` + (S.trmode === 'srt' ? (exactWords ? ' Tempo de cada palavra medido pelo modelo.' : ' Atenção: tempos das palavras aproximados (repartidos dentro de cada frase).') : '') + ' Confira nomes e termos técnicos antes de usar.');
       trWorker.terminate(); trWorker = null; trState(false);
     } else if (m.type === 'error'){
       status('Erro na transcrição: ' + m.message + (/fetch|network|Failed/i.test(m.message) ? ' (o primeiro uso precisa de internet para baixar o modelo)' : ''));
@@ -1312,7 +1423,7 @@ async function transcribe(getBuf, name){
     }
   };
   const u = libUrls();
-  trWorker.postMessage({type: 'run', lib: u.lib, wasm: u.wasm, model: TQ[q], device: gpu ? 'webgpu' : 'wasm', language: S.tlang, audio}, [audio.buffer]);
+  trWorker.postMessage({type: 'run', lib: u.lib, wasm: u.wasm, model: TQ[q], device: gpu ? 'webgpu' : 'wasm', language: S.tlang, words: S.trmode === 'srt', audio}, [audio.buffer]);
 }
 $('#trPick').onclick = () => {
   if (trBusy){ if (trWorker) trWorker.terminate(); trWorker = null; trState(false); $('#trStatus').textContent = 'Transcrição cancelada.'; return; }
@@ -1322,9 +1433,11 @@ $('#trFile').onchange = e => { const f = e.target.files[0]; e.target.value = '';
 $('#trLast').onclick = () => lastTake && transcribe(async () => (await fetch(lastTake.url)).arrayBuffer(), lastTake.name || 'take');
 $('#trCopy').onclick = () => navigator.clipboard.writeText($('#trOut').value).then(() => toast('Texto copiado.'), () => toast('Não foi possível copiar.'));
 $('#trTxt').onclick = () => saveText(trBase + '.txt', $('#trOut').value);
-$('#trSrt').onclick = () => trChunks.length ? saveText(trBase + '.srt', chunksToSrt(trChunks)) : toast('Sem marcações de tempo para a legenda.');
+$('#trSrt').onclick = () => trDetail ? saveText(trBase + '.srt', trDetail.srt) : trChunks.length ? saveText(trBase + '.srt', chunksToSrt(trChunks)) : toast('Sem marcações de tempo para a legenda.');
+$('#trWords').onclick = () => trDetail && saveText(trBase + '_palavras.txt', 'TEMPO DE CADA PALAVRA\n' + trDetail.list + '\n');
 $('#trUse').onclick = () => {
-  editor.innerHTML = $('#trOut').value.split(/\n{2,}/).map(p => `<p>${esc(p.trim())}</p>`).join('');
+  const plain = trDetail ? chunksToText(trChunks) : $('#trOut').value;
+  editor.innerHTML = plain.split(/\n{2,}/).map(p => `<p>${esc(p.trim())}</p>`).join('');
   store.set('script', editor.innerHTML); save('source', 'Transcrição: ' + trBase); $('#source').textContent = S.source;
   updateStats(); editor.scrollIntoView({behavior: 'smooth'}); toast('Transcrição colocada no roteiro.');
 };

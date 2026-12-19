@@ -96,6 +96,28 @@ const probe = f => { try { return execSync(`ffprobe -v error -show_entries forma
     check(/Pronto|Erro|precisa de internet/.test(status), 'transcrição leu o arquivo e respondeu (sem internet aqui, erro esperado no download)');
   }
 
+  // 5) Transcrição SRT detalhada (4 palavras por trecho, tempo de cada palavra, pausas)
+  if (process.env.TP_TEST_AUDIO) {
+    await page.click('#trModeChips button[data-v="srt"]');
+    await page.setInputFiles('#trFile', audio);
+    const t1 = Date.now();
+    while (Date.now() - t1 < 600000) {
+      await page.waitForTimeout(2000);
+      status = await page.textContent('#trStatus');
+      if (/Pronto|Erro|Não consegui/.test(status)) break;
+    }
+    console.log('     detalhada → ' + status);
+    const out = await page.inputValue('#trOut');
+    console.log(out.split('\n').map(l => '     | ' + l).join('\n'));
+    const cues = out.split('TEMPO DE CADA PALAVRA')[0].trim().split(/\n\n+/).map(b => b.split('\n').slice(2).join(' '));
+    const maxWords = Math.max(0, ...cues.map(c => c.split(/\s+/).filter(w => w && w !== '[?]').length));
+    check(/Pronto/.test(status) && /-->/.test(out), 'transcrição detalhada gerou SRT');
+    check(maxWords <= 4, `nenhum trecho passa de 4 palavras (maior: ${maxWords})`);
+    check(/TEMPO DE CADA PALAVRA\n\d+:\d\d\.\d\d \S+ \| /.test(out), 'lista com o tempo de cada palavra no formato 0:00.56 Palavra |');
+    check(/\[PAUSA \d+,\d s\]/.test(out), 'pausas acima de meio segundo marcadas');
+    console.log('     tempo por palavra: ' + (/aproximados/.test(status) ? 'APROXIMADO (modelo sem tempo por palavra)' : 'MEDIDO pelo modelo'));
+  }
+
   console.log('Arquivos: ' + fs.readdirSync(videos).join(', '));
   if (logs.length) { console.log(logs.join('\n')); failures += logs.length; }
   await app.close();
