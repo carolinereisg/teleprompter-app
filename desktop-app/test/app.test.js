@@ -72,7 +72,7 @@ const probe = f => { try { return execSync(`ffprobe -v error -show_entries forma
 
   // 4) Transcrição
   const audio = process.env.TP_TEST_AUDIO || path.join(videos, wav);
-  await page.click('#tqChips button[data-v="base"]');
+  await page.click(`#tqChips button[data-v="${process.env.TP_TEST_Q || 'base'}"]`);
   await page.setInputFiles('#trFile', audio);
   let status = '';
   const t0 = Date.now();
