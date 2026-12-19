@@ -1300,7 +1300,7 @@ function toWords(chunks, exact){
   return words;
 }
 const mmss = t => { const cs = Math.round(t * 100); return `${Math.floor(cs / 6000)}:${pad(Math.floor(cs % 6000 / 100))}.${pad(cs % 100)}`; };
-function detailed(chunks, exact, pauses){
+function detailed(chunks, exact, pauses, maxWords = 4){
   const words = applyTerms(toWords(chunks, exact));
   if (!words.length) return {srt: '', list: '', text: ''};
   const first = words[0].t0, last = words[words.length - 1].t1;
@@ -1313,9 +1313,17 @@ function detailed(chunks, exact, pauses){
     const endSentence = /[.!?…]["”')]*$/.test(w.text.replace(/\s*\[\?\]$/, ''));
     const count = cur.reduce((n, x) => n + x.text.replace(/\s*\[\?\]$/, '').split(/\s+/).length, 0);
     const nextCount = next ? next.text.replace(/\s*\[\?\]$/, '').split(/\s+/).length : 0;
-    if (!next || count + nextCount > 4 || endSentence || pauseBetween(w, next)){ cues.push(cur); cur = []; }
+    if (!next || count + nextCount > maxWords || endSentence || pauseBetween(w, next)){ cues.push(cur); cur = []; }
   });
-  const srt = cues.map((c, i) => `${i + 1}\n${srtTime(c[0].t0)} --> ${srtTime(Math.max(c[c.length - 1].t1, c[0].t0 + 0.3))}\n${c.map(w => w.text).join(' ')}\n`).join('\n');
+  // fim de cada trecho nunca passa do início do próximo (sem sobreposição)
+  const srt = cues.map((c, i) => {
+    const start = c[0].t0, nextStart = cues[i + 1] ? cues[i + 1][0].t0 : Infinity;
+    const end = Math.min(Math.max(c[c.length - 1].t1, start + 0.3), nextStart);
+    return `${i + 1}\n${srtTime(start)} --> ${srtTime(Math.max(end, start + 0.05))}\n${c.map(w => w.text).join(' ')}\n`;
+  }).join('\n');
+  // texto corrido: parágrafo novo em pausas longas
+  let plain = '';
+  words.forEach((w, i) => { const prev = words[i - 1]; plain += !prev ? w.text : (w.t0 - prev.t1 >= 1.2 ? '\n\n' : ' ') + w.text; });
   const items = [];
   words.forEach((w, i) => {
     items.push(`${mmss(w.t0)} ${w.text}`);
@@ -1323,7 +1331,7 @@ function detailed(chunks, exact, pauses){
     if (p) items.push(`${mmss(p.t0)} [PAUSA ${(p.t1 - p.t0).toFixed(1).replace('.', ',')} s]`);
   });
   const list = items.join(' | ');
-  return {srt, list, text: srt + '\nTEMPO DE CADA PALAVRA\n' + list + '\n'};
+  return {srt, list, plain, text: srt + '\nTEMPO DE CADA PALAVRA\n' + list + '\n'};
 }
 chips('#tqChips', 'tq', paintTq); paintTq();
 $('#trLang').value = S.tlang; $('#trLang').onchange = e => save('tlang', e.target.value);
@@ -1388,7 +1396,7 @@ async function transcribe(getBuf, name){
   try { audio = await decodeTo16k(await getBuf()); }
   catch(e){ status('Não consegui ler o áudio desse arquivo. Tente WAV, MP3, M4A ou MP4.'); trState(false); return; }
   const mins = audio.length / 16000 / 60;
-  const pauses = S.trmode === 'srt' ? findPauses(audio) : [];
+  const pauses = findPauses(audio);
   let exactWords = false, det = null;
   const gpu = await hasGPU();
   const q = S.tq === 'auto' ? (gpu ? 'turbo' : 'small') : S.tq;
@@ -1408,13 +1416,15 @@ async function transcribe(getBuf, name){
       trChunks = m.chunks;
       const el = (performance.now() - t0) / 1000;
       status(m.done ? `Transcrevendo… ${m.done} de ${m.total} partes (${Math.round(el)} s)` : 'Transcrevendo… (a primeira parte demora mais)');
-      if (m.chunks.length){ $('#trOut').classList.remove('hidden'); $('#trOut').value = S.trmode === 'srt' ? detailed(m.chunks, exactWords, pauses).srt : chunksToText(m.chunks); }
+      if (m.chunks.length){ const dd = detailed(m.chunks, exactWords, pauses, S.trmode === 'srt' ? 4 : 10); $('#trOut').classList.remove('hidden'); $('#trOut').value = S.trmode === 'srt' ? dd.srt : dd.plain; }
     } else if (m.type === 'done'){
       trChunks = m.chunks; bar(1);
-      if (S.trmode === 'srt'){ det = detailed(trChunks, exactWords, pauses); trDetail = det; $('#trOut').value = det.text; }
-      else { trDetail = null; $('#trOut').value = chunksToText(trChunks.map(c => ({...c, text: applyTerms(toWords([c], false)).map(w => w.text).join(' ')}))); }
+      const srtMode = S.trmode === 'srt';
+      det = detailed(trChunks, exactWords, pauses, srtMode ? 4 : 10);
+      trDetail = det; trDetail.detailedMode = srtMode;
+      $('#trOut').value = srtMode ? det.text : det.plain;
       $('#trOut').classList.remove('hidden'); $('#trActions').classList.remove('hidden');
-      $('#trWords').classList.toggle('hidden', !trDetail);
+      $('#trWords').classList.toggle('hidden', !srtMode);
       status(`Pronto em ${Math.round((performance.now() - t0) / 1000)} s.` + (S.trmode === 'srt' ? (exactWords ? ' Tempo de cada palavra medido pelo modelo.' : ' Atenção: tempos das palavras aproximados (repartidos dentro de cada frase).') : '') + ' Confira nomes e termos técnicos antes de usar.');
       trWorker.terminate(); trWorker = null; trState(false);
     } else if (m.type === 'error'){
@@ -1423,7 +1433,7 @@ async function transcribe(getBuf, name){
     }
   };
   const u = libUrls();
-  trWorker.postMessage({type: 'run', lib: u.lib, wasm: u.wasm, model: TQ[q], device: gpu ? 'webgpu' : 'wasm', language: S.tlang, words: S.trmode === 'srt', audio}, [audio.buffer]);
+  trWorker.postMessage({type: 'run', lib: u.lib, wasm: u.wasm, model: TQ[q], device: gpu ? 'webgpu' : 'wasm', language: S.tlang, words: true, audio}, [audio.buffer]);
 }
 $('#trPick').onclick = () => {
   if (trBusy){ if (trWorker) trWorker.terminate(); trWorker = null; trState(false); $('#trStatus').textContent = 'Transcrição cancelada.'; return; }
@@ -1436,7 +1446,7 @@ $('#trTxt').onclick = () => saveText(trBase + '.txt', $('#trOut').value);
 $('#trSrt').onclick = () => trDetail ? saveText(trBase + '.srt', trDetail.srt) : trChunks.length ? saveText(trBase + '.srt', chunksToSrt(trChunks)) : toast('Sem marcações de tempo para a legenda.');
 $('#trWords').onclick = () => trDetail && saveText(trBase + '_palavras.txt', 'TEMPO DE CADA PALAVRA\n' + trDetail.list + '\n');
 $('#trUse').onclick = () => {
-  const plain = trDetail ? chunksToText(trChunks) : $('#trOut').value;
+  const plain = trDetail ? trDetail.plain : $('#trOut').value;
   editor.innerHTML = plain.split(/\n{2,}/).map(p => `<p>${esc(p.trim())}</p>`).join('');
   store.set('script', editor.innerHTML); save('source', 'Transcrição: ' + trBase); $('#source').textContent = S.source;
   updateStats(); editor.scrollIntoView({behavior: 'smooth'}); toast('Transcrição colocada no roteiro.');

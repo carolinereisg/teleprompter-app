@@ -86,6 +86,7 @@ const probe = f => { try { return execSync(`ffprobe -v error -show_entries forma
   if (process.env.TP_TEST_AUDIO) {
     const text = await page.inputValue('#trOut');
     console.log('     texto: ' + text);
+    check(/plant|amanh|obrigad/i.test(text), 'transcrição simples não perde o que vem depois da pausa');
     const want = (process.env.TP_EXPECT || '').split(',').filter(Boolean);
     const hits = want.filter(w => text.toLowerCase().includes(w.toLowerCase()));
     check(/Pronto/.test(status) && hits.length >= Math.ceil(want.length * 0.4), `transcrição reconheceu ${hits.length}/${want.length} palavras-chave`);
