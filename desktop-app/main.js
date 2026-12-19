@@ -92,17 +92,31 @@ async function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // Cabeçalhos de isolamento: deixam a transcrição usar vários núcleos do processador
+  const withHeaders = async (resP, extra) => {
+    const res = await resP;
+    const h = new Headers(res.headers);
+    for (const [k, v] of Object.entries(extra)) h.set(k, v);
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+  };
   protocol.handle('tp', req => {
     const u = new URL(req.url);
     if (u.host === 'app') {
       const p = path.normalize(path.join(APP_DIR, decodeURIComponent(u.pathname)));
       if (!p.startsWith(APP_DIR)) return new Response('Proibido', { status: 403 });
-      return net.fetch(pathToFileURL(p).toString());
+      return withHeaders(net.fetch(pathToFileURL(p).toString()), {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'credentialless',
+        'Cross-Origin-Resource-Policy': 'same-origin'
+      });
     }
     if (u.host === 'video') {
       const p = decodeURIComponent(u.pathname.slice(1));
       if (!playable.has(p)) return new Response('Proibido', { status: 403 });
-      return net.fetch(pathToFileURL(p).toString(), { headers: req.headers });
+      return withHeaders(net.fetch(pathToFileURL(p).toString(), { headers: req.headers }), {
+        'Access-Control-Allow-Origin': '*',
+        'Cross-Origin-Resource-Policy': 'cross-origin'
+      });
     }
     return new Response('Não encontrado', { status: 404 });
   });
@@ -139,6 +153,13 @@ ipcMain.handle('file:write', (e, id, data) => {
   const f = files.get(id);
   if (!f) throw new Error('Arquivo de gravação não está aberto.');
   fs.writeSync(f.fd, Buffer.from(data));
+  return true;
+});
+ipcMain.handle('file:writeAt', (e, id, pos, data) => {
+  const f = files.get(id);
+  if (!f) throw new Error('Arquivo de gravação não está aberto.');
+  const b = Buffer.from(data);
+  fs.writeSync(f.fd, b, 0, b.length, pos);
   return true;
 });
 ipcMain.handle('file:close', (e, id) => {

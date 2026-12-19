@@ -1,17 +1,27 @@
-// Copia o reconhecimento de gestos (MediaPipe) para dentro do programa,
-// para o gesto de mão aberta funcionar sem internet.
+// Copia para dentro do programa as bibliotecas que rodam no computador:
+// - MediaPipe (gesto de mão aberta)
+// - transformers.js + ONNX Runtime (transcrição com Whisper)
 const fs = require('fs');
 const path = require('path');
+const root = path.join(__dirname, '..');
+const vendor = path.join(root, 'app', 'vendor');
 
-const src = path.join(__dirname, '..', 'node_modules', '@mediapipe', 'tasks-vision');
-const dst = path.join(__dirname, '..', 'app', 'vendor', 'tasks-vision');
-if (!fs.existsSync(src)) {
-  console.log('MediaPipe não instalado; o gesto usará a internet.');
-  process.exit(0);
+function copy(from, to) {
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(from, to);
 }
-fs.mkdirSync(path.join(dst, 'wasm'), { recursive: true });
-fs.copyFileSync(path.join(src, 'vision_bundle.mjs'), path.join(dst, 'vision_bundle.mjs'));
-for (const f of fs.readdirSync(path.join(src, 'wasm'))) {
-  fs.copyFileSync(path.join(src, 'wasm', f), path.join(dst, 'wasm', f));
+
+const mp = path.join(root, 'node_modules', '@mediapipe', 'tasks-vision');
+if (fs.existsSync(mp)) {
+  copy(path.join(mp, 'vision_bundle.mjs'), path.join(vendor, 'tasks-vision', 'vision_bundle.mjs'));
+  for (const f of fs.readdirSync(path.join(mp, 'wasm'))) copy(path.join(mp, 'wasm', f), path.join(vendor, 'tasks-vision', 'wasm', f));
+  console.log('MediaPipe copiado.');
 }
-console.log('MediaPipe copiado para app/vendor.');
+
+const tf = path.join(root, 'node_modules', '@huggingface', 'transformers', 'dist');
+if (fs.existsSync(tf)) {
+  for (const f of fs.readdirSync(tf)) {
+    if (f === 'transformers.min.js' || /^ort-wasm.*\.(mjs|wasm)$/.test(f)) copy(path.join(tf, f), path.join(vendor, 'transformers', f));
+  }
+  console.log('transformers.js copiado.');
+}

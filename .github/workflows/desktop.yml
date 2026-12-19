@@ -11,6 +11,28 @@ permissions:
   contents: write
 
 jobs:
+  teste:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Ferramentas do teste
+        run: sudo apt-get update && sudo apt-get install -y espeak-ng xvfb ffmpeg
+      - name: Instalar dependências
+        run: npm install --no-audit --no-fund
+      - name: Fala de teste (voz sintética em português)
+        run: espeak-ng -v pt-br -s 135 -w /tmp/fala.wav "Olá, eu sou a Carol. Hoje vamos falar sobre o parto e sobre o plantão de amanhã. Obrigada por assistir."
+      - name: Testar gravação de áudio, vídeo e a transcrição
+        run: xvfb-run -a -s "-screen 0 1400x900x24" node test/app.test.js
+        env:
+          TP_TEST_AUDIO: /tmp/fala.wav
+          TP_EXPECT: "carol,hoje,falar,parto,plantão,amanhã,obrigada"
+
   build:
     strategy:
       fail-fast: false
