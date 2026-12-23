@@ -71,6 +71,17 @@ const probe = f => { try { return execSync(`ffprobe -v error -show_entries forma
   t = await record('Vídeo', 3, false);
   check(/Vídeo salvo: .*\.mp4/.test(t), 'vídeo salvo: ' + t);
 
+  // 3b) Câmera de lado: vídeo girado 90° sai em pé
+  await page.click('#rotChips button[data-v="90"]');
+  t = await record('Vídeo girado', 3, false);
+  const mp4s = fs.readdirSync(videos).filter(f => f.endsWith('.mp4')).sort();
+  const rotFile = mp4s[mp4s.length - 1];
+  const pr = JSON.parse(probe(path.join(videos, rotFile)) || '{}');
+  const vs = (pr.streams || []).find(x => x.codec_name && /264|vp|av1/.test(x.codec_name)) || {};
+  const dims = JSON.parse(execSync(`ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of json "${path.join(videos, rotFile)}"`).toString()).streams[0];
+  check(dims.height > dims.width, `vídeo girado saiu em pé (${dims.width}×${dims.height})`);
+  await page.click('#rotChips button[data-v="0"]');
+
   // 4) Transcrição
   const audio = process.env.TP_TEST_AUDIO || path.join(videos, wav);
   await page.click(`#tqChips button[data-v="${process.env.TP_TEST_Q || 'base'}"]`);

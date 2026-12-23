@@ -56,7 +56,8 @@ main{flex:1;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap
 /* ---------- Tela 2: estúdio ---------- */
 #studio{position:fixed;inset:0;background:#000;color:#fff;overflow:hidden;user-select:none}
 #cam{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
-#cam.mirror{transform:scaleX(-1)}
+#cam.mirror,#camRot.mirror{transform:scaleX(-1)}
+#camRot{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:none}
 #guides{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #prompter{position:absolute;inset:0;overflow-y:scroll;scrollbar-width:none;background:rgb(0 0 0 / var(--dim,.45))}
 #prompter::-webkit-scrollbar{display:none}
@@ -152,6 +153,10 @@ main{flex:1;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap
       <div class="field" id="qField"><span>Qualidade</span>
         <div class="chips" id="qChips"><button data-v="1080">Full HD</button><button data-v="2160">4K</button></div>
       </div>
+      <div class="field" id="rotField"><span>Girar a imagem (câmera montada de lado)</span>
+        <div class="chips" id="rotChips"><button data-v="0">Normal</button><button data-v="90">90° ↻</button><button data-v="270">90° ↺</button><button data-v="180">180°</button></div>
+        <p class="hint" style="margin:6px 0 0">Com a câmera deitada, o vídeo já sai gravado em pé (vertical). Também dá para girar no estúdio, no botão ⟳.</p>
+      </div>
       <div class="field"><span>Tempo de gravação</span>
         <div class="chips" id="dChips"><button data-v="0">Livre</button><button data-v="30">30 s</button><button data-v="60">1 min</button><button data-v="180">3 min</button><button data-v="-1">Personalizado</button></div>
         <div class="row" id="customRow" style="margin-top:8px"><input type="number" id="cMin" min="0" max="999" style="width:90px"> min <input type="number" id="cSec" min="0" max="59" style="width:90px"> s</div>
@@ -206,6 +211,7 @@ main{flex:1;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap
 <!-- ================= TELA 2: ESTÚDIO ================= -->
 <div id="studio" class="hidden">
   <video id="cam" autoplay muted playsinline></video>
+  <canvas id="camRot"></canvas>
   <div id="audioBg"><div><b>🎙</b>Gravando só o áudio</div></div>
   <canvas id="guides"></canvas>
   <div id="prompter"><div id="ptext"></div></div>
@@ -219,6 +225,7 @@ main{flex:1;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap
     <span id="hand" title="Mão detectada" style="font-size:22px;opacity:.3">✋</span>
     <span id="info"></span>
     <button id="aaBtn" title="Ajustes do texto (A)">Aa</button>
+    <button id="rotBtn" title="Girar a imagem 90° (O)">⟳</button>
     <button id="guideBtn" title="Guias de corte (G)">▦ Guias</button>
     <button id="folderTopBtn" class="hidden" title="Abrir a pasta dos vídeos">📁</button>
     <button id="fsBtn" title="Tela cheia (F)">⛶</button>
@@ -344,7 +351,7 @@ const store = {
   set(k, v){ try{ localStorage.setItem('tp.'+k, JSON.stringify(v)); }catch(e){} }
 };
 const S = {};
-const DEF = {font:46,wpm:130,dim:45,col:70,bold:false,colors:true,mirror:true,quality:'1080',dur:0,custom:120,countdown:true,gesture:true,adaptive:true,claude:false,cam:'',mic:'',out:'',monitor:false,monVol:70,beep:true,guides:1,source:'',mode:'video',afmt:'wav',tq:'auto',tlang:'portuguese',trmode:'simple',terms:'pélvico, plantão, expulsivo, manobra, braços, cabeça, Saiba mais, PDF'};
+const DEF = {font:46,wpm:130,dim:45,col:70,bold:false,colors:true,mirror:true,quality:'1080',dur:0,custom:120,countdown:true,gesture:true,adaptive:true,claude:false,cam:'',mic:'',out:'',monitor:false,monVol:70,beep:true,guides:1,source:'',mode:'video',afmt:'wav',tq:'auto',tlang:'portuguese',rot:0,trmode:'simple',terms:'pélvico, plantão, expulsivo, manobra, braços, cabeça, Saiba mais, PDF'};
 for (const k in DEF) S[k] = store.get(k, DEF[k]);
 const save = (k, v) => { S[k] = v; store.set(k, v); };
 
@@ -563,10 +570,11 @@ function chips(id, key, onPick){
   paint();
 }
 chips('#qChips', 'quality');
+chips('#rotChips', 'rot');
 const audioMode = () => S.mode === 'audio';
 function paintMode(){
   const a = audioMode();
-  for (const id of ['#camField', '#qField', '#mirrorOpt', '#gestureOpt']) $(id).classList.toggle('hidden', a);
+  for (const id of ['#camField', '#qField', '#rotField', '#mirrorOpt', '#gestureOpt']) $(id).classList.toggle('hidden', a);
   $('#afField').classList.toggle('hidden', !a);
 }
 chips('#modeChips', 'mode', paintMode);
@@ -704,11 +712,12 @@ async function openStudio(){
   $('#panel').classList.remove('hidden');
   const a = audioMode();
   cam.style.display = a ? 'none' : ''; $('#audioBg').style.display = a ? 'flex' : 'none';
-  $('#guideBtn').classList.toggle('hidden', a); $('#hand').classList.toggle('hidden', a);
-  if (a) { resLabel = 'Só áudio'; gc.getContext('2d').clearRect(0, 0, gc.width, gc.height); }
+  $('#guideBtn').classList.toggle('hidden', a); $('#hand').classList.toggle('hidden', a); $('#rotBtn').classList.toggle('hidden', a);
+  if (a) { camRot.style.display = 'none'; resLabel = 'Só áudio'; gc.getContext('2d').clearRect(0, 0, gc.width, gc.height); }
   else {
     const st = stream.getVideoTracks()[0].getSettings();
     resLabel = st.height >= 2160 ? '4K' : st.height >= 1080 ? 'Full HD' : `${st.width}×${st.height}`;
+    setupRotation();
     if (S.quality === '2160' && st.height < 2160) toast(`4K indisponível nesta câmera/porta; usando ${resLabel}.`);
   }
   updateInfo(); if (!a) setGuides(S.guides, true); updateUI();
@@ -719,7 +728,7 @@ async function openStudio(){
 }
 $('#backBtn').onclick = () => {
   if (isActive()) { toast('Pare a gravação antes de voltar.'); return; }
-  stopScroll(); stopGestures(); stopMeter(); monitorEl.srcObject = null;
+  stopScroll(); stopGestures(); stopMeter(); stopRotation(); monitorEl.srcObject = null;
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = null; cam.srcObject = null;
   $('#studio').classList.add('hidden'); $('#setup').classList.remove('hidden');
@@ -730,7 +739,46 @@ const fmtLabel = () => {
   if (audioMode()) return S.afmt === 'wav' ? `WAV 24-bit ${Math.round((meterCtx ? meterCtx.sampleRate : 48000) / 1000)} kHz` : (/mp4/.test(pickMime()) ? 'M4A (AAC)' : 'WebM (Opus)');
   const m = pickMime(); return /avc1/.test(m) ? 'MP4 H.264' + (/mp4a/.test(m) ? '' : ' (áudio Opus)') : /mp4/.test(m) ? 'MP4' : 'WebM';
 };
-const updateInfo = () => { $('#info').innerHTML = `A ${S.font} · ${S.wpm} ppm<br>${esc(resLabel)} · ${esc(fmtLabel())}`; };
+const updateInfo = () => { $('#info').innerHTML = `A ${S.font} · ${S.wpm} ppm<br>${esc(resLabel)}${!audioMode() && S.rot % 180 ? ' vertical' : ''} · ${esc(fmtLabel())}`; };
+
+/* ---------- rotação: a imagem é girada num canvas, que também é o que se grava ---------- */
+const camRot = $('#camRot');
+let rotCtx = null, rotRaf = 0, rotStream = null;
+const rotating = () => !audioMode() && S.rot !== 0;
+function stopRotation(){
+  cancelAnimationFrame(rotRaf); rotRaf = 0;
+  if (rotStream) { rotStream.getTracks().forEach(t => t.stop()); rotStream = null; }
+}
+function setupRotation(){
+  stopRotation();
+  const on = rotating();
+  cam.style.visibility = on ? 'hidden' : '';
+  camRot.style.display = on ? 'block' : 'none';
+  cam.classList.toggle('mirror', S.mirror && !on);
+  camRot.classList.toggle('mirror', S.mirror && on);
+  if (on){
+    rotCtx = camRot.getContext('2d', {alpha: false});
+    const draw = () => {
+      const w = cam.videoWidth, h = cam.videoHeight;
+      if (w && h){
+        const side = S.rot % 180 !== 0, cw = side ? h : w, ch = side ? w : h;
+        if (camRot.width !== cw || camRot.height !== ch){ camRot.width = cw; camRot.height = ch; drawGuides(); }
+        rotCtx.setTransform(1, 0, 0, 1, cw / 2, ch / 2);
+        rotCtx.rotate(S.rot * Math.PI / 180);
+        rotCtx.drawImage(cam, -w / 2, -h / 2, w, h);
+      }
+      rotRaf = requestAnimationFrame(draw);
+    };
+    draw();
+    rotStream = camRot.captureStream(30);
+  }
+  updateInfo(); drawGuides();
+}
+$('#rotBtn').onclick = () => {
+  if (rec) { toast('Pare a gravação para girar a imagem.'); return; }
+  save('rot', (S.rot + 90) % 360); setupRotation();
+  toast(S.rot === 0 ? 'Imagem normal' : `Imagem girada ${S.rot}°`);
+};
 
 /* texto do teleprompter */
 let words = 1, pxPerWord = 0;
@@ -844,6 +892,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'p' || k === 'P') togglePause();
   else if (k === 'a' || k === 'A') $('#panel').classList.toggle('hidden');
   else if (k === 'g' || k === 'G') setGuides((S.guides + 1) % 3);
+  else if (k === 'o' || k === 'O') $('#rotBtn').click();
   else if (k === 'f' || k === 'F') $('#fsBtn').click();
   else if (k === 'v' || k === 'V') openReview();
   else if (k === 'Escape') { $('#panel').classList.add('hidden'); if (!$('#modal').classList.contains('hidden')) $('#modal').classList.add('hidden'); return; }
@@ -871,7 +920,8 @@ function drawGuides(){
   gc.width = W * dpr; gc.height = H * dpr;
   const x = gc.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
   if (!S.guides || !cam.videoWidth) return;
-  const strong = S.guides === 2, vr = cam.videoWidth / cam.videoHeight;
+  const side = rotating() && S.rot % 180 !== 0;
+  const strong = S.guides === 2, vr = side ? cam.videoHeight / cam.videoWidth : cam.videoWidth / cam.videoHeight;
   let fw = W, fh = W / vr; if (fh > H){ fh = H; fw = H * vr; }
   const f = {x: (W - fw) / 2, y: (H - fh) / 2, w: fw, h: fh};
   const land = vr >= 1;
@@ -1068,7 +1118,10 @@ async function startRec(){
   try {
     if (wavMode) rec = new WavRecorder(stream);
     else if (audioMode()) rec = new MediaRecorder(new MediaStream(stream.getAudioTracks()), {mimeType: mime || undefined, audioBitsPerSecond: 192000});
-    else rec = new MediaRecorder(stream, {mimeType: mime || undefined, videoBitsPerSecond: bitrate(), audioBitsPerSecond: 128000});
+    else {
+      const src = rotating() && rotStream ? new MediaStream([...rotStream.getVideoTracks(), ...stream.getAudioTracks()]) : stream;
+      rec = new MediaRecorder(src, {mimeType: mime || undefined, videoBitsPerSecond: bitrate(), audioBitsPerSecond: 128000});
+    }
   }
   catch(e){ toast('Não foi possível gravar: ' + e.message); return; }
   claudeRun = S.claude; recBytes = 0; recMs = 0; paused = false; writeChain = Promise.resolve();
@@ -1161,6 +1214,7 @@ function updateTimer(sec){
   $('#timer').style.color = rec && !paused ? '#ff6b6b' : '#fff';
 }
 function updateUI(){
+  $('#rotBtn').disabled = !!rec;
   const b = $('#border'), p = $('#pill');
   b.style.display = rec ? 'block' : 'none'; b.classList.toggle('paused', paused);
   p.style.display = rec ? 'block' : 'none';
@@ -1213,7 +1267,7 @@ async function startGestures(){
     clearInterval(gestT);
     gestT = setInterval(() => {
       if (!stream || cam.readyState < 2) return;
-      let r; try { r = recognizer.recognizeForVideo(cam, performance.now()); } catch(e){ return; }
+      let r; try { r = recognizer.recognizeForVideo(rotating() && camRot.width ? camRot : cam, performance.now()); } catch(e){ return; }
       const g = r.gestures && r.gestures[0] && r.gestures[0][0];
       $('#hand').style.opacity = (r.gestures && r.gestures.length) ? 1 : .3;
       const open = g && g.categoryName === 'Open_Palm' && g.score >= .6;
